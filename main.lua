@@ -224,7 +224,32 @@ UICorner_2.Parent = minisized
 ----------------------------------------------------------------
 -- LOGIC
 ----------------------------------------------------------------
-local ChatLogic = loadstring(game:HttpGet("https://raw.githubusercontent.com/Artuom-max/BBChat/main/codechat.lua"))()
+local LOGIC_URL = "https://raw.githubusercontent.com/Artuom-max/BBChat/main/codechat.lua"
+
+local function httpGet(url)
+    local f = request or http_request or (syn and syn.request) or (http and http.request)
+    if f then
+        local ok, res = pcall(f, { Url = url, Method = "GET" })
+        if ok and res and res.StatusCode == 200 then
+            return res.Body
+        end
+        error("HTTP " .. tostring(ok and res and res.StatusCode or "failed"))
+    end
+    return game:HttpGet(url)
+end
+
+local okLoad, ChatLogic = pcall(function()
+    return loadstring(httpGet(LOGIC_URL))()
+end)
+local loadError
+if not okLoad then
+    loadError = ChatLogic
+    local function noop() end
+    ChatLogic = {
+        onMessage = noop, onStatus = noop, onError = noop, start = noop, stop = noop,
+        send = function() return false, "offline" end,
+    }
+end
 
 local connections = {}
 local function track(c)
@@ -409,5 +434,9 @@ makeDraggable(minisized, { minisized, button }, function() -- tap = restore
     Main.Visible = true
 end)
 
-addMessage("system", "connecting...")
-ChatLogic.start()
+if loadError then
+    addMessage("system", "failed to load chat logic: " .. tostring(loadError))
+else
+    addMessage("system", "connecting...")
+    ChatLogic.start()
+end
