@@ -1,3 +1,6 @@
+-- BBChat main script (UI + logic)
+-- Logic module: https://raw.githubusercontent.com/Artuom-max/BBChat/main/codechat.lua
+
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
@@ -357,10 +360,15 @@ end
 
 -- ===== chat logic -> UI =====
 ChatLogic.onMessage(addMessage)
+ChatLogic.onStatus(function(online)
+    if online then
+        addMessage("system", "connected")
+    else
+        addMessage("system", "connection lost, retrying...")
+    end
+end)
 ChatLogic.onError(function(reason)
-    if reason == "server_unreachable" then
-        addMessage("system", "server unreachable, retrying...")
-    elseif reason == "send_failed" then
+    if reason == "send_failed" then
         addMessage("system", "failed to send message")
     end
 end)
