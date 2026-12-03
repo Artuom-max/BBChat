@@ -5,7 +5,7 @@ local DB = "https://bbchat-fghi15-default-rtdb.asia-southeast1.firebasedatabase.
 local req = request or http_request or (syn and syn.request) or (http and http.request)
 
 local Chat = { PollInterval = 1.5, MaxLength = 200, Cooldown = 1 }
-local listeners = { message = {}, error = {} }
+local listeners = { message = {}, error = {}, status = {} }
 local lastKey, lastSend, running = nil, 0, false
 
 local function fire(kind, ...)
@@ -14,6 +14,7 @@ end
 
 function Chat.onMessage(cb) table.insert(listeners.message, cb) end -- cb(name, text)
 function Chat.onError(cb) table.insert(listeners.error, cb) end     -- cb(reason)
+function Chat.onStatus(cb) table.insert(listeners.status, cb) end   -- cb(online: boolean)
 
 function Chat.send(text)
     text = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -50,9 +51,12 @@ function Chat.start()
     running = true
     task.spawn(function()
         local fails = 0
+        local online = nil
         while running do
             local ok, res = pcall(req, { Url = buildUrl(), Method = "GET" })
+            local good = false
             if ok and res and res.StatusCode == 200 then
+                good = true
                 fails = 0
                 local okJ, data = pcall(HttpService.JSONDecode, HttpService, res.Body)
                 if okJ and type(data) == "table" then
@@ -73,6 +77,12 @@ function Chat.start()
                 fails += 1
                 if fails == 3 then fire("error", "server_unreachable") end
             end
+
+            if online ~= good and (good or fails >= 3) then
+                online = good
+                fire("status", good)
+            end
+
             task.wait(math.min(Chat.PollInterval * (1 + fails), 10))
         end
     end)
