@@ -4,9 +4,11 @@ local Players = game:GetService("Players")
 local DB = "https://bbchat-fghi15-default-rtdb.asia-southeast1.firebasedatabase.app/chat"
 local req = request or http_request or (syn and syn.request) or (http and http.request)
 
-local Chat = { PollInterval = 1.5, MaxLength = 200, Cooldown = 1 }
+local Chat = { PollInterval = 0.7, MaxLength = 200, Cooldown = 1 }
 local listeners = { message = {}, error = {}, status = {} }
 local lastKey, lastSend, running = nil, 0, false
+local pending = {} -- own messages already shown locally, waiting to come back from the server
+local me = Players.LocalPlayer.Name:sub(1, 20)
 
 local function fire(kind, ...)
     for _, cb in ipairs(listeners[kind]) do task.spawn(cb, ...) end
@@ -16,6 +18,12 @@ function Chat.onMessage(cb) table.insert(listeners.message, cb) end -- cb(name, 
 function Chat.onError(cb) table.insert(listeners.error, cb) end     -- cb(reason)
 function Chat.onStatus(cb) table.insert(listeners.status, cb) end   -- cb(online: boolean)
 
+local function removePending(entry)
+    for i, p in ipairs(pending) do
+        if p == entry then table.remove(pending, i) return end
+    end
+end
+
 function Chat.send(text)
     text = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if text == "" then return false, "empty" end
@@ -23,17 +31,22 @@ function Chat.send(text)
     if os.clock() - lastSend < Chat.Cooldown then return false, "cooldown" end
     lastSend = os.clock()
 
+    -- show our own message instantly, the server copy is skipped later
+    local entry = { text = text, t = os.clock() }
+    table.insert(pending, entry)
+    fire("message", me, text)
+
     task.spawn(function()
         local ok, res = pcall(req, {
             Url = DB .. ".json",
             Method = "POST",
             Headers = { ["Content-Type"] = "application/json" },
-            Body = HttpService:JSONEncode({
-                name = Players.LocalPlayer.Name:sub(1, 20),
-                text = text,
-            }),
+            Body = HttpService:JSONEncode({ name = me, text = text }),
         })
-        if not ok or not res or res.StatusCode ~= 200 then fire("error", "send_failed") end
+        if not ok or not res or res.StatusCode ~= 200 then
+            removePending(entry)
+            fire("error", "send_failed")
+        end
     end)
     return true
 end
@@ -53,6 +66,11 @@ function Chat.start()
         local fails = 0
         local online = nil
         while running do
+            -- forget pending echoes older than a minute
+            for i = #pending, 1, -1 do
+                if os.clock() - pending[i].t > 60 then table.remove(pending, i) end
+            end
+
             local ok, res = pcall(req, { Url = buildUrl(), Method = "GET" })
             local good = false
             if ok and res and res.StatusCode == 200 then
@@ -69,7 +87,19 @@ function Chat.start()
                         local m = data[k]
                         lastKey = k
                         if type(m) == "table" then
-                            fire("message", tostring(m.name), tostring(m.text))
+                            local skip = false
+                            if m.name == me and type(m.text) == "string" then
+                                for i, p in ipairs(pending) do
+                                    if p.text == m.text then
+                                        table.remove(pending, i)
+                                        skip = true
+                                        break
+                                    end
+                                end
+                            end
+                            if not skip then
+                                fire("message", tostring(m.name), tostring(m.text))
+                            end
                         end
                     end
                 end
